@@ -1,0 +1,52 @@
+name: Build Bootloader for an758x
+
+on:
+  workflow_dispatch:
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  REPO_URL: https://github.com/pbs05/uboot-an758x
+  REPO_BRANCH: main
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@main
+
+      - name: Initialize environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get -qq update > /dev/null
+          sudo -E apt-get -qq install -y build-essential bc bison ca-certificates curl device-tree-compiler flex gcc-aarch64-linux-gnu gcc-arm-none-eabi libssl-dev python3 python3-pyelftools swig > /dev/null
+
+      - name: Clone source code
+        run: |
+          git clone $REPO_URL -b $REPO_BRANCH --single-branch --depth=1 bootloader
+          echo "FILE_DATE=$(date +"%Y%m%d")" >> "$GITHUB_ENV"
+
+      - name: Download package
+        run: |
+          curl -fsSL https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.4.1.tar.gz | tar -xz
+          echo "MBEDTLS_DIR=$PWD/mbedtls-3.4.1" >> "$GITHUB_ENV"
+
+      - name: Compile the bootloader
+        working-directory: bootloader
+        env:
+          CROSS_COMPILE: aarch64-linux-gnu-
+          ARM32_CROSS_COMPILE: arm-none-eabi-
+          BUILD_JOBS: 4
+          AIROHA_SIGN_KEY: ${{ secrets.AIROHA_SIGN_KEY }}
+        run: sh ./scripts/build-an758x.sh xg-040g-mf
+
+      - name: Upload bootloader to release
+        run: |
+          tag="Bootloader_an758x_${FILE_DATE}"
+          gh release create "$tag" --repo nantayo/My-UBoot --title "$tag" --notes "" 2> /dev/null || true
+          gh release upload "$tag" bootloader/output/xg-040g-mf/*preloader.bin bootloader/output/xg-040g-mf/*bl31-u-boot.fip --repo nantayo/My-UBoot --clobber
+
+      - name: Delete old releases
+        run: |
+          gh release list --repo nantayo/My-UBoot --limit 100 --json tagName --jq '.[] | .tagName | select(test("an758x"))' | tail -n +2 | while read -r tag; do gh release delete "$tag" --repo nantayo/My-UBoot --cleanup-tag --yes; done
