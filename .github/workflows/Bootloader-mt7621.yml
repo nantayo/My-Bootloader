@@ -1,0 +1,64 @@
+name: Build Bootloader for mt7621
+
+on:
+  workflow_dispatch:
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  REPO_URL: https://github.com/Yuzhii0718/uboot-mt7621-dhcpd
+  REPO_BRANCH: main
+  TOOLCHAIN_URL: https://github.com/DragonBluep/uboot-mt7621/releases/download/20230517/openwrt-toolchain-ramips-mt7621_gcc-12.3.0_musl.Linux-x86_64.tar.xz
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@main
+
+      - name: Initialize environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get -qq update > /dev/null
+          sudo -E apt-get -qq install -y swig python2-dev > /dev/null
+          sudo rm /usr/bin/python
+          sudo ln -s /usr/bin/python2 /usr/bin/python
+
+      - name: Clone source code
+        run: |
+          git clone $REPO_URL -b $REPO_BRANCH --single-branch --depth=1 bootloader
+          echo "FILE_DATE=$(date +"%Y%m%d")" >> "$GITHUB_ENV"
+
+      - name: Download package
+        run: |
+          wget -O - $TOOLCHAIN_URL | tar --xz -xf -
+
+      - name: Compile the bootloader
+        working-directory: bootloader
+        run: |
+          python --version
+          mkdir -p archive
+          ./build.sh \
+            --flash NAND \
+            --mtdparts "512k(u-boot),512k(u-boot-env),512k(factory),512k(crash),4m(kernel_stock),-(firmware)" \
+            --model "Xiaomi_Mi_Router_AC2100" \
+            --kernel-offset 0x600000 \
+            --reset-pin 18 \
+            --sysled-pin 6 \
+            --cpufreq 880 \
+            --ramfreq 1200 \
+            --ddrparam DDR3-128MiB \
+            --oldparam false \
+            --baudrate 115200 \
+            --yes
+
+      - name: Upload bootloader to release
+        run: |
+          tag="Bootloader_mt7621_${FILE_DATE}"
+          gh release create "$tag" --repo nantayo/My-Bootloader --title "$tag" --notes "" 2> /dev/null || true
+          gh release upload "$tag" bootloader/archive/*.bin --repo nantayo/My-Bootloader --clobber
+
+      - name: Delete old releases
+        run: |
+          gh release list --repo nantayo/My-Bootloader --limit 100 --json tagName --jq '.[] | .tagName | select(test("mt7621"))' | tail -n +2 | while read -r tag; do gh release delete "$tag" --repo nantayo/My-Bootloader --cleanup-tag --yes; done
